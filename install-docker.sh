@@ -341,9 +341,11 @@ run_check() {
     echo "运营商：${isp} / ${org}"
     echo "ASN：${asn}"
     echo "标记：proxy=${proxy} hosting=${hosting} mobile=${mobile}"
-    grade="良"; reason="机房或代理标记不明确，介于住宅与机房之间"
-    if [[ "${proxy}" == "true" || "${hosting}" == "true" ]]; then
-        grade="差"; reason="被标记为代理或机房 IP，注册养号不建议用它"
+    grade="良"; reason="标记不明确，介于住宅与机房之间"
+    if [[ "${hosting}" == "true" ]]; then
+        grade="差"; reason="机房 IP，注册养号不建议用它"
+    elif [[ "${proxy}" == "true" ]]; then
+        grade="良"; reason="住宅 IP，但被标记为代理（VPNGate 公益节点常见），注册可用、算不上顶级干净"
     elif [[ "${hosting}" == "false" && "${proxy}" == "false" ]]; then
         grade="优"; reason="住宅、无代理标记"
     fi
