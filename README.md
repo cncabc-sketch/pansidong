@@ -1,147 +1,87 @@
-# X-MILI
+# 盘丝洞
 
-> 基于 3X-UI 精简改造的 Xray 面板，内置 VPNGate 公益节点出站，适合想快速搭建、分流和管理代理节点的 VPS 用户。
+> 筋斗云系列 · 把全球的网线都盘进来。
+> 基于 [Aimilibot/X-MILI](https://github.com/Aimilibot/X-MILI) 二次开发，许可证 GPL-3.0，保留原作者署名与 LICENSE 文件。
+> 出自《八戒哥科技》：筋斗云装了代理没走通？先拿盘丝洞顶上。
 
-[![GitHub](https://img.shields.io/badge/GitHub-X--MILI-black?style=for-the-badge&logo=github)](https://github.com/Aimilibot/X-MILI)
-[![一键安装](https://img.shields.io/badge/一键安装-Linux_VPS-brightgreen?style=for-the-badge)](#一键安装)
-[![Docker](https://img.shields.io/badge/Docker-支持-blue?style=for-the-badge&logo=docker)](#docker-版)
-[![Telegram](https://img.shields.io/badge/TG交流群-arestemple-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/arestemple)
+盘丝洞是精简版 3X-UI 面板＋VPNGate 模块：你现成的 Xray 节点进去，出来就套上住宅 IP。本版只做一件事——**让装筋斗云没走通的小白，也能装得上、验得出、卡住知道为什么**。
 
-## 项目介绍
+- 官网频道：《八戒哥科技》 https://www.youtube.com/@bajiegekeji
+- 交流群： https://t.me/bajiewankeji
+- 本仓库： https://github.com/cncabc-sketch/pansidong
 
-X-MILI 是一个简洁版代理面板：
+## 本版与原版的差异（二次开发说明）
 
-- 基于 3X-UI，保留常用面板管理能力
-- 基于 Xray，支持入站、出站、路由、DNS、证书和日志管理
-- 新增 VPNGate/OpenVPN 公益节点出站
-- 支持 `vpngate` 标签分流，只有匹配规则的流量才走 VPNGate
-- 提供 `ml` 中文管理菜单，安装、更新、重启、日志查看更方便
-
-## 致敬开源
-
-[![3X-UI](https://img.shields.io/badge/3X--UI-面板项目-blue?style=for-the-badge)](https://github.com/MHSanaei/3x-ui)
-[![Xray](https://img.shields.io/badge/Xray-代理内核-green?style=for-the-badge)](https://github.com/xtls/xray-core)
-[![VPNGate](https://img.shields.io/badge/VPNGate-公益节点-red?style=for-the-badge)](https://www.vpngate.net/cn/)
-[![aimili-vpngate](https://img.shields.io/badge/aimili--vpngate-分流逻辑-orange?style=for-the-badge)](https://github.com/baoweise-bot/aimili-vpngate)
-
-## VPS 推荐
-
-| 推荐 | 适合人群 | 亮点 | 入口 |
-| --- | --- | --- | --- |
-| 搬 瓦 工 | 稳定低延迟| CN2GIA，顶级三网优化 | [立即查看](https://bandwagonhost.com/aff.php?aff=81790) |
-| RackNerd | 大流量使用 | 4TB流量，价格低、流量多 | [立即查看](https://my.racknerd.com/aff.php?aff=18708) |
-
-## 一键安装
-
-### 宿主机版
-
-推荐生产环境使用。
-
-| 项目 | 说明 |
+### 面板
+| 改动 | 说明 |
 | --- | --- |
-| 支持系统 | Debian、Ubuntu、CentOS、RHEL、Rocky Linux、AlmaLinux、Fedora、Amazon Linux、Oracle Linux、Arch、Manjaro、Alpine、openSUSE 等常见 Linux |
-| 必要条件 | root、systemd、TUN/TAP |
-| 适合场景 | 长期运行、生产使用、路由稳定优先 |
+| 国家后显示 IP 数量 | VPNGate 固定连接的国家列表里，每个国家后面标当前可用 IP 数（如 `Japan (JP) · 93 个IP`），不用点进去数 |
+| 火眼金睛检测 | VPNGate 面板新增「火眼金睛检测」按钮：对当前节点 IP 调 ip-api 多信号（住宅/机房、proxy 标记、运营商）给**简易纯净度**评级（优/良/差），并校验**实际出口国家与所选国家是否一致**，不一致直接标出来 |
+| 一键导出 Clash 订阅 | 入站菜单新增「导出 - Clash 订阅（一键导入）」；客户端二维码弹窗里多了一个 Clash 订阅码，点一下复制链接，导入 Clash 即用（原版有 Clash 订阅服务但入口藏得深，本版把它拎到明面上） |
+| 联系方式换成我们的 | 侧边栏删掉原作者的 GitHub/Telegram 按钮，底部换成我们的 GitHub、YouTube、TG 群 |
+| 删除「产品推荐」 | 原作者的 VPS 带货页（菜单、路由、页面）整页移除 |
+| 改名「盘丝洞」 | 侧边栏品牌、登录页、安装脚本、管理菜单统一改名盘丝洞 |
 
-```bash
-bash <(curl -Ls https://raw.githubusercontent.com/Aimilibot/X-MILI/main/install.sh)
-```
-
-### Docker 版
-
-适合快速部署、隔离运行和保留数据目录。
-
-| 项目 | 说明 |
+### 脚本与仓库
+| 改动 | 说明 |
 | --- | --- |
-| 支持系统 | 能正常运行 Docker 和 Docker Compose 插件的 Linux VPS |
-| 必要条件 | root、Docker、Docker Compose、TUN/TAP、host 网络 |
-| 适合场景 | 快速重装、容器管理、测试环境 |
+| 修安装坑 | `DockerInit.sh`、`DockerEntrypoint.sh` 补上可执行权限；`install-docker.sh` 克隆源码后自动 `chmod +x`，再也不会报权限错 |
+| 装前自检 | 安装开始先查可用内存、根分区空间、`/dev/net/tun`，不够当场提醒，不让装到一半瞎猜 |
+| 装完小抄 | 安装成功后终端直接打出下一步：放行安全组端口 → VPNGate 连日本节点 → 路由指到 vpngate → 导出 Clash 订阅 → `ml check` 自检 |
+| `ml check` 自检命令 | 一键查容器、TUN、VPNGate 连接，再自动探测本机测试入站查真实出口 IP，给简易纯净度评级（与面板火眼金睛同一套 ip-api 逻辑） |
+| 下载源换成盘丝洞仓库 | `install.sh`、`install-docker.sh`、`update.sh`、`x-ui.sh` 里的源码/更新地址全部指向本仓库，不再从原仓库拉取 |
+| 移除 `features_cc.b64` | 原仓库根目录一个约 45KB 的 base64 文件，解码后是 Chromium 2018 年的 `net/base/features.cc`（网络功能开关列表）；全仓没有任何代码、脚本、Dockerfile 引用它，面板运行完全不需要。已审计定性并从本版移除，不影响构建与运行 |
+
+## 一键安装（Docker 版，推荐）
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/Aimilibot/X-MILI/main/install-docker.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/cncabc-sketch/pansidong/main/install-docker.sh)
 ```
 
-安装完成后，终端会输出面板地址、账号、密码和安全路径。
+要求：root、能跑 Docker 的 Linux VPS（Debian/Ubuntu/CentOS 等都行）；VPS 需支持 TUN/TAP（OpenVZ/LXC 机先在服务商面板开 TUN）。
 
-## 快速教程
+安装时会问语言（选简体中文）、面板账号密码端口（直接回车随机生成，更安全）。装完终端会打出面板地址、账号、密码和下一步小抄，收好。
 
-1. 执行一键安装脚本。
-2. 选择 `简体中文`。
-3. 设置面板账号、密码、端口和安全路径，也可以直接回车随机生成。
-4. 打开终端输出的面板地址。
-5. 添加入站和客户端。
-6. 进入 `Xray 配置` -> `VPNGate`。
-7. 拉取 VPNGate 节点。
-8. 选择默认、固定国家或动态国家规则。
-9. 点击添加出站，等待 OpenVPN 连接成功。
-10. 保存 Xray 配置。
-11. 在路由规则中选择 `vpngate` 出站标签。
+## 装完四步（跟着视频走）
 
-提示：`vpngate` 不会默认接管全部流量，必须在路由规则里手动选择。
+1. **放行端口**：去云服务器安全组，放行安装完成时输出的面板端口。
+2. **连 VPNGate**：打开面板 → 落地节点 → VPNGate → 拉取节点列表 → 选日本节点 → 点连接。等 OpenVPN 连上；顺手点「火眼金睛检测」验一下纯净度和出口国家。
+3. **加路由**：在出站规则里把你的入站（比如 443 那个）指到 `vpngate` 出站，保存。**这一步不做，流量不会走住宅出口**——最容易忘。
+4. **导出订阅**：订阅节点页 → 入站菜单 →「导出 - Clash 订阅（一键导入）」，把链接导入 Clash，完事。
 
-## 功能介绍
-
-- 面板登录、随机安全路径、用户密码、双因素认证
-- 入站管理、客户端管理、订阅管理
-- 客户端流量统计、到期时间、流量上限
-- 按小时、天、周、月自动重置流量
-- Xray 出站、路由、DNS、证书、日志管理
-- 出站延迟测试和出站流量统计
-- 数据库备份和恢复
-- 防火墙、IP 限制、BBR、SSH 端口转发
-- VPNGate/OpenVPN 一键连接并生成 `vpngate` 出站
-
-## ml 快捷键
-
-输入：“ml” 打开菜单快捷键
-
-宿主机版：
+然后跑自检：
 
 ```bash
-ml                  # 打开菜单
-ml start            # 启动
-ml stop             # 停止
-ml restart          # 重启面板
-ml restart-xray     # 重启 Xray
-ml status           # 查看状态
-ml settings         # 查看设置
-ml log              # 查看日志
-ml update           # 更新
-ml uninstall        # 卸载
+ml check
 ```
 
-Docker 版：
+它会告诉你 TUN 通不通、VPNGate 连没连、出口是哪个国家的什么运营商、纯净度优/良/差。纯净度是 ip-api 多信号简易自检（住宅/机房/代理标记），不是权威评分，仅供判断「这个节点能不能拿去注册养号」参考。
+
+## 八戒实测翻车清单（装不通先对这张表）
+
+| 症状 | 原因 | 办法 |
+| --- | --- | --- |
+| 构建失败，报 `DockerInit.sh: Permission denied` | 原版脚本没给执行权限 | 本版已修；用原版的话先 `chmod +x DockerInit.sh` |
+| 面板打不开 | 安全组/防火墙没放行面板端口 | 去云服务器安全组放行安装输出的那个端口 |
+| VPNGate 连接失败 | VPS 没开 TUN | 确认 `/dev/net/tun` 存在；OpenVZ/LXC 机去服务商面板开 TUN |
+| 连上了但出口还是机房 IP | 路由忘了指到 vpngate | 出站规则里把入站指到 `vpngate` 出站，保存配置 |
+| 火眼金睛显示出口国家不一致 | 实际出口跟所选国家对不上（节点虚标或已漂移） | 换一个节点重连，再检测 |
+| `ml check` 说找不到测试入站 | 没建测试入站 | 面板加一个 Mixed 测试入站（比如 11080，仅本机用，**不要在安全组放行**），路由指到 vpngate |
+
+## 常用命令
 
 ```bash
-ml                  # 打开菜单
-ml start            # 启动容器
-ml stop             # 停止容器
-ml restart          # 重启容器
-ml restart-xray     # 重启 Xray
-ml status           # 查看状态
-ml log              # 查看日志
-ml shell            # 进入容器
-ml update           # 更新
-ml uninstall        # 卸载，默认保留数据
+ml            # 打开管理菜单
+ml check      # 自检：TUN、VPNGate、出口 IP、简易纯净度
+ml status     # 查看状态
+ml log        # 查看日志
+ml update     # 更新到盘丝洞最新版
+ml uninstall  # 卸载（数据目录保留）
 ```
 
-## 常见问题
+## 实话实说
 
-### 面板打不开
-
-检查 VPS 安全组和系统防火墙，放行安装完成时输出的面板端口。
-
-### VPNGate 连接失败
-
-确认 VPS 支持 TUN/TAP。OpenVZ/LXC 机器通常需要在服务商控制面板手动开启 TUN。
-
-### Docker 版 VPNGate 不工作
-
-确认容器使用 host 网络、`/dev/net/tun` 和 `NET_ADMIN`。一键 Docker 脚本已默认配置。
-
-## 交流与支持
-
-[![Telegram](https://img.shields.io/badge/TG交流群-arestemple-2CA5E0?style=flat-square&logo=telegram&logoColor=white)](https://t.me/arestemple)
-[![Forum](https://img.shields.io/badge/交流论坛-339936.xyz-orange?style=flat-square&logo=discourse&logoColor=white)](https://339936.xyz)
-[![YouTube](https://img.shields.io/badge/视频教程-YouTube-red?style=flat-square&logo=youtube&logoColor=white)](https://www.youtube.com/watch?v=s-ATfXR8BpI)
-[![Email](https://img.shields.io/badge/Bug反馈-Email-red?style=flat-square&logo=gmail&logoColor=white)](mailto:yaohunse7@gmail.com)
+- 它是筋斗云的简易版：单出口、换节点手动点、没有纯净度数据库打分（只有 ip-api 简易自检）、没有多出口池、不会掉线自动切换。胜在装得快、用得简单。
+- 住宅出口实测速度就几兆：看视频别想，注册、养号够用。
+- VPNGate 是志愿者公益节点，IP 会轮换、节点会下线，掉了就换一个重连。
+- 基于 Aimilibot/X-MILI（GPL-3.0）二次开发；3X-UI、Xray、VPNGate 等上游项目的权利归各自作者。

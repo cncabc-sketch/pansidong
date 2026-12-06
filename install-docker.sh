@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_NAME="X-MILI"
-REPO="https://github.com/Aimilibot/X-MILI"
-RAW_BASE="https://raw.githubusercontent.com/Aimilibot/X-MILI/main"
+APP_NAME="盘丝洞"
+REPO="https://github.com/cncabc-sketch/pansidong"
+RAW_BASE="https://raw.githubusercontent.com/cncabc-sketch/pansidong/main"
 INSTALL_ROOT="${X_MILI_DOCKER_ROOT:-/opt/x-mili-docker}"
 SRC_DIR="${X_MILI_DOCKER_SOURCE_DIR:-${INSTALL_ROOT}/src}"
 DATA_DIR="${X_MILI_DOCKER_DATA_DIR:-/etc/x-ui}"
@@ -19,10 +19,10 @@ green='\033[0;32m'
 yellow='\033[0;33m'
 plain='\033[0m'
 
-log() { echo -e "${green}[X-MILI Docker]${plain} $*"; }
-warn() { echo -e "${yellow}[X-MILI Docker]${plain} $*"; }
-fail() { echo -e "${red}[X-MILI Docker]${plain} $*" >&2; exit 1; }
-step() { echo -e "${green}[X-MILI Docker]${plain} ${yellow}[$1/$2]${plain} $3"; }
+log() { echo -e "${green}[盘丝洞]${plain} $*"; }
+warn() { echo -e "${yellow}[盘丝洞]${plain} $*"; }
+fail() { echo -e "${red}[盘丝洞]${plain} $*" >&2; exit 1; }
+step() { echo -e "${green}[盘丝洞]${plain} ${yellow}[$1/$2]${plain} $3"; }
 
 [[ ${EUID} -ne 0 ]] && fail "请使用 root 运行 / Please run as root"
 
@@ -75,6 +75,21 @@ install_docker() {
     docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is missing / 缺少 docker compose 插件"
 }
 
+preflight_check() {
+    local mem_mb disk_gb
+    mem_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
+    disk_gb=$(df -Pk / 2>/dev/null | awk 'NR==2 {print int($4/1024/1024)}')
+    if [[ "${mem_mb}" -gt 0 && "${mem_mb}" -lt 512 ]]; then
+        warn "可用内存仅 ${mem_mb}MB，偏小：构建/运行可能吃紧，建议 1G 以上或加 swap"
+    fi
+    if [[ "${disk_gb}" -lt 3 ]]; then
+        warn "根分区可用空间约 ${disk_gb}G，偏紧：Docker 构建需要预留空间，建议至少 3G"
+    fi
+    if [[ ! -c /dev/net/tun ]]; then
+        warn "未检测到 /dev/net/tun：脚本会尝试创建；OpenVZ/LXC 机需先在服务商面板开启 TUN，否则 VPNGate 连不上"
+    fi
+}
+
 prepare_tun() {
     mkdir -p /dev/net
     if [[ ! -c /dev/net/tun ]]; then
@@ -92,6 +107,7 @@ prepare_source() {
         rm -rf "${SRC_DIR}"
         git clone --depth=1 "${REPO}" "${SRC_DIR}"
     fi
+    chmod +x "${SRC_DIR}/DockerInit.sh" "${SRC_DIR}/DockerEntrypoint.sh" 2>/dev/null || true
 }
 
 write_compose() {
@@ -243,7 +259,7 @@ set -euo pipefail
 ROOT="/opt/x-mili-docker"
 COMPOSE_FILE="${ROOT}/docker-compose.yml"
 CONTAINER="ml_app"
-RAW_INSTALL="https://raw.githubusercontent.com/Aimilibot/X-MILI/main/install-docker.sh"
+RAW_INSTALL="https://raw.githubusercontent.com/cncabc-sketch/pansidong/main/install-docker.sh"
 
 green='\033[0;32m'
 yellow='\033[0;33m'
@@ -264,11 +280,92 @@ need_compose() {
     [[ -f "${COMPOSE_FILE}" ]] || { echo -e "${red}Docker 版 X-MILI 未安装。${plain}"; exit 1; }
 }
 
+run_check() {
+    local IPAPI="http://ip-api.com/json/?fields=status,message,country,countryCode,isp,org,as,proxy,hosting,mobile,query"
+    ok()   { echo -e "${green}[OK]${plain} $*"; }
+    hint() { echo -e "${yellow}[提示]${plain} $*"; }
+    bad()  { echo -e "${red}[失败]${plain} $*"; }
+    echo "================ 盘丝洞自检 ml check（火眼金睛） ================"
+    if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "${CONTAINER}"; then
+        bad "容器 ${CONTAINER} 未在运行。先跑 ml start 启动，或重新安装。"
+        return 1
+    fi
+    ok "容器 ${CONTAINER} 在运行"
+    if [[ -c /dev/net/tun ]]; then
+        ok "TUN 设备 /dev/net/tun 可用"
+    else
+        bad "宿主机没有 /dev/net/tun。OpenVZ/LXC 机需在服务商面板手动开启 TUN；KVM 机跑一次 ml restart 试试。"
+    fi
+    local ovpn_running=0
+    if docker exec "${CONTAINER}" pgrep -x openvpn >/dev/null 2>&1; then
+        ovpn_running=1
+    fi
+    if docker exec "${CONTAINER}" ip link show tun0 >/dev/null 2>&1; then
+        ok "VPNGate 已连接（容器内 openvpn 在跑，tun0 网卡已建立）"
+    elif [[ "${ovpn_running}" == "1" ]]; then
+        hint "openvpn 在跑但 tun0 未建立：可能正在拨号，稍等 30 秒再跑一次 ml check。"
+    else
+        bad "VPNGate 未连接：容器内没有 openvpn 进程。请进面板 Xray 配置 → VPNGate，拉节点列表、选个节点点连接。"
+    fi
+    echo "--- 正在探测本机测试入站并查询出口 IP（ip-api.com，免费）---"
+    local found_port="" exit_json="" candidates="11080" extra port json
+    if command -v ss >/dev/null 2>&1; then
+        extra=$(ss -ltnH 2>/dev/null | awk '{print $4}' | sed 's/.*://' | sort -nu | tr '\n' ' ')
+        candidates="11080 ${extra}"
+    fi
+    for port in ${candidates}; do
+        case "${port}" in ''|*[!0-9]*) continue;; esac
+        if [[ "${port}" -lt 1 || "${port}" -gt 65535 ]]; then continue; fi
+        json=$(curl -s --max-time 8 --socks5-hostname "127.0.0.1:${port}" "${IPAPI}" 2>/dev/null || true)
+        if [[ -n "${json}" ]] && echo "${json}" | grep -q '"status":"success"'; then
+            found_port="${port}"
+            exit_json="${json}"
+            break
+        fi
+    done
+    if [[ -z "${found_port}" ]]; then
+        bad "没找到可用的本机测试入站。"
+        echo "  做法：进面板加一个 Mixed 测试入站（例如端口 11080，不设密码，仅本机用、不要在安全组放行），"
+        echo "  路由指到 vpngate 出站，保存后重跑 ml check。（VPNGate 未连接时先连节点再建入站。）"
+        return 1
+    fi
+    pick() { echo "${exit_json}" | sed -n "s/.*\"$1\":\s*\"*\([^\",}]*\)\".*/\1/p" | head -1; }
+    pick_bool() { echo "${exit_json}" | grep -o "\"$1\":[a-z]*" | head -1 | cut -d: -f2; }
+    local ip country cc isp org asn proxy hosting mobile grade reason
+    ip=$(pick query); country=$(pick country); cc=$(pick countryCode)
+    isp=$(pick isp); org=$(pick org); asn=$(pick as)
+    proxy=$(pick_bool proxy); hosting=$(pick_bool hosting); mobile=$(pick_bool mobile)
+    echo ""
+    echo "出口 IP：${ip}"
+    echo "国家：${country} (${cc})"
+    echo "运营商：${isp} / ${org}"
+    echo "ASN：${asn}"
+    echo "标记：proxy=${proxy} hosting=${hosting} mobile=${mobile}"
+    grade="良"; reason="机房或代理标记不明确，介于住宅与机房之间"
+    if [[ "${proxy}" == "true" || "${hosting}" == "true" ]]; then
+        grade="差"; reason="被标记为代理或机房 IP，注册养号不建议用它"
+    elif [[ "${hosting}" == "false" && "${proxy}" == "false" ]]; then
+        grade="优"; reason="住宅、无代理标记"
+    fi
+    echo ""
+    if [[ "${grade}" == "优" ]]; then
+        ok "简易纯净度：优 —— ${reason}"
+    elif [[ "${grade}" == "差" ]]; then
+        bad "简易纯净度：差 —— ${reason}（换个 VPNGate 节点再测）"
+    else
+        hint "简易纯净度：良 —— ${reason}"
+    fi
+    echo ""
+    echo "说明：ip-api 多信号简易自检（住宅/机房/代理标记），不是权威评分；"
+    echo "      仅供判断「这个节点能不能拿去注册养号」参考。经测试入站 ${found_port} 测得。"
+    echo "======================================================="
+}
+
 show_menu() {
     while true; do
         echo -e "
 ╔──────────────────────────────────────────────╗
-│   ${green}X-MILI Docker 管理菜单${plain}                    │
+│   ${green}盘丝洞 Docker 管理菜单${plain}                    │
 │   ${green}1.${plain} 启动容器                               │
 │   ${green}2.${plain} 停止容器                               │
 │   ${green}3.${plain} 重启面板                               │
@@ -279,9 +376,10 @@ show_menu() {
 │   ${green}8.${plain} 进入容器 Shell                         │
 │   ${green}9.${plain} 更新 Docker 版                         │
 │  ${green}10.${plain} 卸载 Docker 版                         │
+│  ${green}11.${plain} 自检（火眼金睛：出口/纯净度）          │
 │   ${green}0.${plain} 退出                                   │
 ╚──────────────────────────────────────────────╝"
-        read -rp "请输入选项 [0-10]: " num
+        read -rp "请输入选项 [0-11]: " num
         case "${num}" in
             1) ml start ;;
             2) ml stop ;;
@@ -293,6 +391,7 @@ show_menu() {
             8) ml shell ;;
             9) ml update ;;
             10) ml uninstall ;;
+            11) ml check ;;
             0) exit 0 ;;
             *) echo -e "${red}无效选项${plain}" ;;
         esac
@@ -338,17 +437,20 @@ case "${1:-menu}" in
         shift
         exec_container "$@"
         ;;
+    check)
+        run_check
+        ;;
     update)
         curl -fsSL "${RAW_INSTALL}" | bash
         ;;
     uninstall)
         need_compose
-        read -rp "确定卸载 Docker 版 X-MILI？数据目录 /etc/x-ui 会保留 [y/N]: " yn
+        read -rp "确定卸载 Docker 版盘丝洞？数据目录 /etc/x-ui 会保留 [y/N]: " yn
         [[ "${yn}" == "y" || "${yn}" == "Y" ]] || exit 0
         compose down
         rm -rf "${ROOT}"
         rm -f /usr/bin/ml
-        echo "已卸载 Docker 版 X-MILI，数据目录 /etc/x-ui 已保留。"
+        echo "已卸载 Docker 版盘丝洞，数据目录 /etc/x-ui 已保留。"
         ;;
     *)
         exec_container /app/x-ui "$@"
@@ -383,7 +485,7 @@ print_guide() {
     server_ip=$(get_server_ip)
 
     echo ""
-    echo -e "${green}================ X-MILI Docker 安装完成 ================${plain}"
+    echo -e "${green}================ 盘丝洞 Docker 安装完成 ================${plain}"
     echo -e "管理命令: ${green}ml${plain}"
     echo -e "面板地址: ${green}http://${server_ip}:${port}${web_path}${plain}"
     if [[ "${panel_credentials_initialized:-0}" == "1" ]]; then
@@ -396,10 +498,17 @@ print_guide() {
     echo -e "数据目录: ${yellow}${DATA_DIR}${plain}"
     echo -e "容器名称: ${yellow}${CONTAINER_NAME}${plain}"
     echo -e "${green}=========================================================${plain}"
+    echo -e "${green}下一步小抄（照着做就能用）：${plain}"
+    echo -e "  1. 云厂商安全组放行面板端口 ${port}（还有你准备用的代理端口）"
+    echo -e "  2. 打开面板 → 落地节点 / VPNGate：选日本节点点连接（或用固定连接选 JP）"
+    echo -e "  3. 出站规则：把你的入站路由到 vpngate 出站"
+    echo -e "  4. 订阅节点页导出 Clash 订阅（一键导入），导入 Clash 即是住宅出口"
+    echo -e "  5. 终端跑 ${green}ml check${plain} 自检出口与纯净度（火眼金睛）"
     echo ""
 }
 
 choose_language
+preflight_check
 is_zh && log "开始安装/更新 Docker 版 ${APP_NAME}" || log "Installing/updating Docker ${APP_NAME}"
 is_zh && step 1 6 "安装基础依赖" || step 1 6 "Installing base dependencies"
 install_base_deps

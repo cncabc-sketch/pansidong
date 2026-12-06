@@ -14,6 +14,7 @@
             </div>
             <div class="vpngate-actions">
                 <a-button icon="sync" @click="refreshNodes" :loading="vpngateModal.confirmLoading">重新获取</a-button>
+                <a-button icon="eye" @click="runExitCheck" :loading="vpngateModal.exitCheckLoading" :disabled="!displayServer">火眼金睛检测</a-button>
                 <a-button v-if="isConnected" type="danger" icon="disconnect" @click="disconnectVPNGate">关闭连接</a-button>
                 <a-button v-else type="primary" icon="api" @click="connectVPNGate" :loading="connectBusy || vpngateModal.confirmLoading" :disabled="connectBusy || needsCountry"
                     :title="addOutboundDisabledReason">连接节点</a-button>
@@ -30,6 +31,14 @@
                 <div class="vpngate-metric">
                     <small>ASN</small>
                     <span class="vpngate-mono">[[ currentASN ]]</span>
+                </div>
+                <div class="vpngate-metric">
+                    <small>火眼金睛 · 纯净度</small>
+                    <span>[[ exitPurityText ]]</span>
+                </div>
+                <div class="vpngate-metric">
+                    <small>火眼金睛 · 出口国家</small>
+                    <span>[[ exitCountryText ]]</span>
                 </div>
                 <div class="vpngate-metric">
                     <small>可用节点</small>
@@ -165,6 +174,8 @@
         testingNodeKey: '',
         collapsedCountries: {},
         advancedOpen: false,
+        exitCheck: null,
+        exitCheckLoading: false,
         connectStatus: {
             phase: 'idle',
             progress: 0,
@@ -203,12 +214,34 @@
                 const countries = new Map();
                 vpngateModal.servers.forEach(server => {
                     if (!server.countryShort) return;
-                    countries.set(server.countryShort, {
-                        value: server.countryShort,
-                        label: `${server.countryLong} (${server.countryShort})`,
-                    });
+                    if (!countries.has(server.countryShort)) {
+                        countries.set(server.countryShort, {
+                            value: server.countryShort,
+                            baseLabel: `${server.countryLong} (${server.countryShort})`,
+                            count: 0,
+                        });
+                    }
+                    if (server.localPing >= 0) {
+                        countries.get(server.countryShort).count += 1;
+                    }
                 });
-                return Array.from(countries.values()).sort((a, b) => a.label.localeCompare(b.label));
+                return Array.from(countries.values())
+                    .map(country => ({
+                        value: country.value,
+                        label: `${country.baseLabel} · ${country.count} 个IP`,
+                    }))
+                    .sort((a, b) => a.label.localeCompare(b.label));
+            },
+            exitPurityText() {
+                if (vpngateModal.exitCheckLoading) return '检测中…';
+                const check = vpngateModal.exitCheck;
+                if (!check) return '未检测';
+                return check.purity + (check.residential ? '（住宅）' : '（机房）') + (check.proxy ? ' · 代理标记' : '');
+            },
+            exitCountryText() {
+                const check = vpngateModal.exitCheck;
+                if (!check) return '—';
+                return check.country + (check.consistent ? ' · 与所选一致' : ' · 与所选不一致');
             },
             selectedServers() {
                 if (vpngateModal.ruleMode === 'default') {
@@ -377,6 +410,25 @@
             },
             refreshNodes() {
                 return this.create(true);
+            },
+            async runExitCheck() {
+                if (!this.displayServer || !this.displayServer.ip) return;
+                vpngateModal.exitCheckLoading = true;
+                try {
+                    const msg = await HttpUtil.post('/panel/xray/vpngate/exitcheck', {
+                        ip: this.displayServer.ip,
+                        country: this.displayServer.countryShort || '',
+                    });
+                    if (msg.success) {
+                        vpngateModal.exitCheck = msg.obj;
+                    } else {
+                        Vue.prototype.$message.error('火眼金睛检测失败');
+                    }
+                } catch (error) {
+                    Vue.prototype.$message.error('火眼金睛检测失败');
+                } finally {
+                    vpngateModal.exitCheckLoading = false;
+                }
             },
             async connectVPNGate() {
                 if (this.needsCountry) {

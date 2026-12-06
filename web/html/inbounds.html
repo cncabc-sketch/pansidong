@@ -245,6 +245,10 @@
                               {{ i18n "pages.inbounds.export"}} - {{ i18n
                               "pages.settings.subSettings" }}
                             </a-menu-item>
+                            <a-menu-item key="clashSubs" v-if="subSettings.enable && subSettings.subClashEnable">
+                              <a-icon type="export"></a-icon>
+                              导出 - Clash 订阅（一键导入）
+                            </a-menu-item>
                             <a-menu-item key="delDepletedClients" :style="{ color: '#FF4D4F' }">
                               <a-icon type="rest"></a-icon>
                               {{ i18n "pages.inbounds.delDepletedClients" }}
@@ -1178,6 +1182,8 @@
           subURI: settings.subURI,
           subJsonURI: settings.subJsonURI,
           subJsonEnable: settings.subJsonEnable,
+          subClashURI: settings.subClashURI,
+          subClashEnable: settings.subClashEnable,
         };
         this.pageSize = settings.pageSize;
         this.remarkModel = settings.remarkModel;
@@ -1378,6 +1384,9 @@
             break;
           case "subs":
             this.exportSubs(dbInbound.id);
+            break;
+          case "clashSubs":
+            this.exportClashSubs(dbInbound.id);
             break;
           case "clipboard":
             this.copy(dbInbound.id);
@@ -1959,6 +1968,22 @@
           '{{ i18n "pages.inbounds.export"}} - {{ i18n "pages.settings.subSettings" }}',
           [...new Set(subLinks)].join('\n'),
           dbInbound.remark + "-Subs");
+      },
+      exportClashSubs(dbInboundId) {
+        const dbInbound = this.dbInbounds.find(row => row.id === dbInboundId);
+        const clients = this.getInboundClients(dbInbound);
+        let subLinks = []
+        if (clients != null) {
+          clients.forEach(c => {
+            if (c.subId && c.subId.length > 0) {
+              subLinks.push(this.subSettings.subClashURI + c.subId)
+            }
+          })
+        }
+        txtModal.show(
+          '导出 - Clash 订阅（复制链接导入 Clash 即可）',
+          [...new Set(subLinks)].join('\n'),
+          dbInbound.remark + "-ClashSubs");
       },
       importInbound() {
         promptModal.open({

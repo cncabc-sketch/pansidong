@@ -3,7 +3,11 @@ package controller
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/util/common"
 	"github.com/mhsanaei/3x-ui/v2/web/service"
@@ -241,6 +245,8 @@ func (a *XraySettingController) vpngate(c *gin.Context) {
 			}
 		}
 		resp = map[string]any{"success": err == nil}
+	case "exitcheck":
+		resp, err = checkVPNGateExit(c.PostForm("ip"), c.PostForm("country"))
 	case "status":
 		status := a.OpenVPNService.VPNGateStatus()
 		resp = &status
@@ -266,6 +272,79 @@ func (a *XraySettingController) vpngate(c *gin.Context) {
 
 func isValidVPNGateRuleMode(ruleMode string) bool {
 	return ruleMode == "default" || ruleMode == "fixed"
+}
+
+// checkVPNGateExit implements the "火眼金睛" exit check: it queries ip-api
+// for the given node IP and derives a multi-signal purity grade plus a
+// country-consistency verdict against the expected country code.
+func checkVPNGateExit(ip string, expectedCountry string) (map[string]any, error) {
+	ip = strings.TrimSpace(ip)
+	if ip == "" {
+		return nil, common.NewError("missing node ip")
+	}
+	client := &http.Client{Timeout: 8 * time.Second}
+	url := "http://ip-api.com/json/" + ip + "?fields=status,message,country,countryCode,city,isp,org,as,proxy,hosting,mobile,query"
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		return nil, err
+	}
+	httpResp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer httpResp.Body.Close()
+	body, err := io.ReadAll(httpResp.Body)
+	if err != nil {
+		return nil, err
+	}
+	var info struct {
+		Status      string `json:"status"`
+		Message     string `json:"message"`
+		Country     string `json:"country"`
+		CountryCode string `json:"countryCode"`
+		City        string `json:"city"`
+		ISP         string `json:"isp"`
+		Org         string `json:"org"`
+		AS          string `json:"as"`
+		Proxy       bool   `json:"proxy"`
+		Hosting     bool   `json:"hosting"`
+		Mobile      bool   `json:"mobile"`
+		Query       string `json:"query"`
+	}
+	if err := json.Unmarshal(body, &info); err != nil {
+		return nil, err
+	}
+	if info.Status != "success" {
+		return nil, common.NewError("ip-api: " + info.Message)
+	}
+	// Simple multi-signal purity grade: datacenter IPs grade worst,
+	// proxy-flagged residential IPs grade middle, clean residential best.
+	purity := "优"
+	purityLevel := 3
+	switch {
+	case info.Hosting:
+		purity, purityLevel = "差", 1
+	case info.Proxy:
+		purity, purityLevel = "良", 2
+	}
+	consistent := expectedCountry == "" || strings.EqualFold(info.CountryCode, expectedCountry)
+	return map[string]any{
+		"ip":              info.Query,
+		"country":         info.Country,
+		"countryCode":     info.CountryCode,
+		"city":            info.City,
+		"isp":             info.ISP,
+		"org":             info.Org,
+		"as":              info.AS,
+		"proxy":           info.Proxy,
+		"hosting":         info.Hosting,
+		"mobile":          info.Mobile,
+		"residential":     !info.Hosting,
+		"purity":          purity,
+		"purityLevel":     purityLevel,
+		"consistent":      consistent,
+		"expectedCountry": strings.ToUpper(expectedCountry),
+	}, nil
 }
 
 // getOutboundsTraffic retrieves the traffic statistics for outbounds.
