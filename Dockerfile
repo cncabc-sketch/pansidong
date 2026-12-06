@@ -11,11 +11,19 @@ RUN apk --no-cache --update add \
   curl \
   unzip
 
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+
 COPY . .
 
 ENV CGO_ENABLED=1
 ENV CGO_CFLAGS="-D_LARGEFILE64_SOURCE"
-RUN go build -ldflags "-w -s" -o build/x-ui main.go
+# Low-memory build guards: small VPS (1-2 GB RAM) otherwise OOM-kills the
+# Go compiler on a cold build. Serial package compilation + tighter GC.
+ENV GOFLAGS="-p=1"
+ENV GOGC=40
+ENV GOMEMLIMIT=1600MiB
+RUN --mount=type=cache,target=/root/.cache/go-build --mount=type=cache,target=/go/pkg/mod go build -ldflags "-w -s" -o build/x-ui main.go
 RUN ./DockerInit.sh "$TARGETARCH"
 
 # ========================================================
