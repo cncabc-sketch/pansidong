@@ -14,7 +14,7 @@
             </div>
             <div class="vpngate-actions">
                 <a-button icon="sync" @click="refreshNodes" :loading="vpngateModal.confirmLoading">重新获取</a-button>
-                <a-button icon="eye" @click="runExitCheck" :loading="vpngateModal.exitCheckLoading" :disabled="!displayServer">火眼金睛检测</a-button>
+                <a-button icon="eye" @click="runExitCheck" :loading="vpngateModal.exitCheckLoading">火眼金睛检测</a-button>
                 <a-button v-if="isConnected" type="danger" icon="disconnect" @click="disconnectVPNGate">关闭连接</a-button>
                 <a-button v-else type="primary" icon="api" @click="connectVPNGate" :loading="connectBusy || vpngateModal.confirmLoading" :disabled="connectBusy || needsCountry"
                     :title="addOutboundDisabledReason">连接节点</a-button>
@@ -112,6 +112,7 @@
                         <th>延迟</th>
                         <th>IP 类型</th>
                         <th>ASN</th>
+                        <th>纯净度</th>
                         <th>节点 IP</th>
                         <th style="width: 150px; text-align: right;">操作</th>
                     </tr>
@@ -119,7 +120,7 @@
                 <tbody v-for="group in groupedServers" :key="group.countryLong">
                     <tr class="vpngate-country-header" @click="toggleCountryCollapse(group.countryLong)"
                         :title="group.countryLong + '，' + group.servers.length + ' 个节点'">
-                        <td colspan="6">
+                        <td colspan="7">
                             <div class="vpngate-country-row">
                                 <div class="vpngate-country-name">
                                     <a-icon :type="isCountryCollapsed(group.countryLong) ? 'right' : 'down'"></a-icon>
@@ -143,6 +144,10 @@
                                 </a-tag>
                             </td>
                             <td class="vpngate-mono">[[ server.asn ]]</td>
+                            <td>
+                                <a-tag v-if="purityOf(server.ip)" :color="purityColor(server.ip)">[[ purityOf(server.ip) ]]</a-tag>
+                                <span v-else>—</span>
+                            </td>
                             <td class="vpngate-mono">[[ server.ip ]]</td>
                             <td style="text-align: right;">
                                 <a-space>
@@ -176,6 +181,7 @@
         advancedOpen: false,
         exitCheck: null,
         exitCheckLoading: false,
+        purityMap: {},
         connectStatus: {
             phase: 'idle',
             progress: 0,
@@ -398,6 +404,7 @@
                     });
                     if (msg.success) {
                         vpngateModal.servers = msg.obj || [];
+                        vpngateModal.purityMap = {};
                         this.resetCollapsedCountries();
                     }
                     return msg.success;
@@ -412,23 +419,41 @@
                 return this.create(true);
             },
             async runExitCheck() {
-                if (!this.displayServer || !this.displayServer.ip) return;
                 vpngateModal.exitCheckLoading = true;
                 try {
-                    const msg = await HttpUtil.post('/panel/xray/vpngate/exitcheck', {
-                        ip: this.displayServer.ip,
-                        country: this.displayServer.countryShort || '',
-                    });
-                    if (msg.success) {
-                        vpngateModal.exitCheck = msg.obj;
-                    } else {
-                        Vue.prototype.$message.error('火眼金睛检测失败');
+                    if (this.displayServer && this.displayServer.ip) {
+                        const msg = await HttpUtil.post('/panel/xray/vpngate/exitcheck', {
+                            ip: this.displayServer.ip,
+                            country: this.displayServer.countryShort || '',
+                        });
+                        if (msg.success) {
+                            vpngateModal.exitCheck = msg.obj;
+                        }
+                    }
+                    const ips = [...new Set(vpngateModal.servers.map(s => s.ip).filter(Boolean))].slice(0, 100);
+                    if (ips.length > 0) {
+                        const bmsg = await HttpUtil.post('/panel/xray/vpngate/exitcheckbatch', { ips: ips.join(',') });
+                        if (bmsg.success && bmsg.obj) {
+                            vpngateModal.purityMap = bmsg.obj;
+                            Vue.prototype.$message.success(`火眼金睛：已批量检测 ${Object.keys(bmsg.obj).length} 个节点`);
+                        } else {
+                            Vue.prototype.$message.error('火眼金睛批量检测失败');
+                        }
                     }
                 } catch (error) {
                     Vue.prototype.$message.error('火眼金睛检测失败');
                 } finally {
                     vpngateModal.exitCheckLoading = false;
                 }
+            },
+            purityOf(ip) {
+                const p = vpngateModal.purityMap[ip];
+                return p ? p.purity : '';
+            },
+            purityColor(ip) {
+                const p = vpngateModal.purityMap[ip];
+                if (!p) return 'default';
+                return p.purityLevel >= 3 ? 'green' : (p.purityLevel === 2 ? 'orange' : 'red');
             },
             async connectVPNGate() {
                 if (this.needsCountry) {

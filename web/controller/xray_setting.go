@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -247,6 +248,8 @@ func (a *XraySettingController) vpngate(c *gin.Context) {
 		resp = map[string]any{"success": err == nil}
 	case "exitcheck":
 		resp, err = checkVPNGateExit(c.PostForm("ip"), c.PostForm("country"))
+	case "exitcheckbatch":
+		resp, err = checkVPNGateExitBatch(c.PostForm("ips"))
 	case "status":
 		status := a.OpenVPNService.VPNGateStatus()
 		resp = &status
@@ -319,14 +322,7 @@ func checkVPNGateExit(ip string, expectedCountry string) (map[string]any, error)
 	}
 	// Simple multi-signal purity grade: datacenter IPs grade worst,
 	// proxy-flagged residential IPs grade middle, clean residential best.
-	purity := "优"
-	purityLevel := 3
-	switch {
-	case info.Hosting:
-		purity, purityLevel = "差", 1
-	case info.Proxy:
-		purity, purityLevel = "良", 2
-	}
+	purity, purityLevel := gradePurity(info.Proxy, info.Hosting)
 	consistent := expectedCountry == "" || strings.EqualFold(info.CountryCode, expectedCountry)
 	return map[string]any{
 		"ip":              info.Query,
@@ -482,4 +478,103 @@ func syncManagedOutboundTestConfig(outboundJSON, allOutboundsJSON, templateConfi
 		allOutboundsJSON = string(outboundsJSON)
 	}
 	return outboundJSON, allOutboundsJSON
+}
+
+// gradePurity maps ip-api signals to the 火眼金睛 simple purity grade:
+// datacenter (hosting) IPs grade worst, proxy-flagged residential IPs grade
+// middle (typical for public VPNGate nodes), clean residential grades best.
+func gradePurity(proxy bool, hosting bool) (string, int) {
+	switch {
+	case hosting:
+		return "差", 1
+	case proxy:
+		return "良", 2
+	default:
+		return "优", 3
+	}
+}
+
+// checkVPNGateExitBatch batch-checks up to 100 node IPs with one ip-api
+// /batch request and returns a per-IP purity map for the node list.
+func checkVPNGateExitBatch(rawIPs string) (map[string]any, error) {
+	seen := make(map[string]bool)
+	ips := make([]string, 0, 100)
+	for _, part := range strings.Split(rawIPs, ",") {
+		ip := strings.TrimSpace(part)
+		if ip == "" || seen[ip] {
+			continue
+		}
+		seen[ip] = true
+		ips = append(ips, ip)
+		if len(ips) >= 100 {
+			break
+		}
+	}
+	if len(ips) == 0 {
+		return nil, common.NewError("missing ips")
+	}
+	type batchQuery struct {
+		Query  string `json:"query"`
+		Fields string `json:"fields"`
+	}
+	queries := make([]batchQuery, 0, len(ips))
+	for _, ip := range ips {
+		queries = append(queries, batchQuery{Query: ip, Fields: "status,country,countryCode,isp,org,as,proxy,hosting,mobile,query"})
+	}
+	payload, err := json.Marshal(queries)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{Timeout: 25 * time.Second}
+	req, err := http.NewRequest(http.MethodPost, "http://ip-api.com/batch", bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	httpResp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer httpResp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(httpResp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	var infos []struct {
+		Status      string `json:"status"`
+		Country     string `json:"country"`
+		CountryCode string `json:"countryCode"`
+		ISP         string `json:"isp"`
+		Org         string `json:"org"`
+		AS          string `json:"as"`
+		Proxy       bool   `json:"proxy"`
+		Hosting     bool   `json:"hosting"`
+		Mobile      bool   `json:"mobile"`
+		Query       string `json:"query"`
+	}
+	if err := json.Unmarshal(body, &infos); err != nil {
+		return nil, err
+	}
+	out := make(map[string]any, len(infos))
+	for _, info := range infos {
+		if info.Status != "success" || info.Query == "" {
+			continue
+		}
+		purity, purityLevel := gradePurity(info.Proxy, info.Hosting)
+		out[info.Query] = map[string]any{
+			"ip":          info.Query,
+			"country":     info.Country,
+			"countryCode": info.CountryCode,
+			"isp":         info.ISP,
+			"org":         info.Org,
+			"as":          info.AS,
+			"proxy":       info.Proxy,
+			"hosting":     info.Hosting,
+			"mobile":      info.Mobile,
+			"residential": !info.Hosting && !info.Mobile,
+			"purity":      purity,
+			"purityLevel": purityLevel,
+		}
+	}
+	return out, nil
 }
