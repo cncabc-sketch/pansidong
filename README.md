@@ -9,6 +9,7 @@
 - 官网频道：《八戒哥科技》 https://www.youtube.com/@bajiegekeji
 - 交流群： https://t.me/bajiewankeji
 - 本仓库： https://github.com/cncabc-sketch/pansidong
+- 同系列主项目：**筋斗云**（多出口代理池＋驱动 API，进阶版） https://github.com/cncabc-sketch/jindouyun
 
 ## 本版与原版的差异（二次开发说明）
 
