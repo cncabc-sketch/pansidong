@@ -2,6 +2,7 @@ package sub
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/goccy/go-json"
@@ -62,6 +63,12 @@ func (s *SubClashService) GetClash(subId string, host string) (string, string, e
 		}
 	}
 
+	// 盘丝洞：独立 HY2 高速服务（安装脚本旁挂）的节点。参数文件由安装脚本
+	// 写进证书目录（容器内 /root/cert/hy2.json）；文件不存在就不加、不报错。
+	if hy2 := s.buildStandaloneHy2Proxy(host); hy2 != nil {
+		proxies = append(proxies, hy2)
+	}
+
 	if len(proxies) == 0 {
 		return "", "", nil
 	}
@@ -113,6 +120,53 @@ func (s *SubClashService) GetClash(subId string, host string) (string, string, e
 
 	header := fmt.Sprintf("upload=%d; download=%d; total=%d; expire=%d", traffic.Up, traffic.Down, traffic.Total, traffic.ExpiryTime/1000)
 	return string(finalYAML), header, nil
+}
+
+// hy2Params mirrors the JSON file the Docker installer drops into the
+// cert folder for the standalone Hysteria2 service (hysteria-psd).
+type hy2Params struct {
+	Name     string `json:"name"`
+	Port     int    `json:"port"`
+	Password string `json:"password"`
+	SNI      string `json:"sni"`
+}
+
+// buildStandaloneHy2Proxy returns a Clash entry for the standalone
+// Hysteria2 service installed next to the panel by install-docker.sh.
+// That service feeds the same VPNGate tunnel as every other inbound, so
+// its exit follows the node picked in the panel. It uses a self-signed
+// cert, hence skip-cert-verify. When the params file is missing or
+// invalid the feature is off and nil is returned.
+func (s *SubClashService) buildStandaloneHy2Proxy(host string) map[string]any {
+	path := os.Getenv("XUI_HY2_PARAMS_FILE")
+	if path == "" {
+		path = "/root/cert/hy2.json"
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var p hy2Params
+	if err := json.Unmarshal(data, &p); err != nil || p.Port <= 0 || p.Port > 65535 || p.Password == "" {
+		return nil
+	}
+	name := p.Name
+	if name == "" {
+		name = "PSD-HY2"
+	}
+	proxy := map[string]any{
+		"name":             name,
+		"type":             "hysteria2",
+		"server":           host,
+		"port":             p.Port,
+		"password":         p.Password,
+		"udp":              true,
+		"skip-cert-verify": true,
+	}
+	if p.SNI != "" {
+		proxy["sni"] = p.SNI
+	}
+	return proxy
 }
 
 func (s *SubClashService) getProxies(inbound *model.Inbound, client model.Client, host string) []map[string]any {
