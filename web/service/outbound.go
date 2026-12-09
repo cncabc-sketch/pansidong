@@ -123,6 +123,7 @@ type TestOutboundResult struct {
 	Delay      int64  `json:"delay"` // Delay in milliseconds
 	Error      string `json:"error,omitempty"`
 	StatusCode int    `json:"statusCode,omitempty"`
+	ExitIP     string `json:"exitIp,omitempty"`
 	Outbound   any    `json:"outbound,omitempty"`
 }
 
@@ -242,7 +243,7 @@ func (s *OutboundService) TestOutbound(outboundJSON string, testURL string, allO
 	}
 
 	// Test the connection through proxy
-	delay, statusCode, err := s.testConnection(testPort, testURL)
+	delay, statusCode, exitIP, err := s.testConnection(testPort, testURL)
 	if err != nil {
 		return &TestOutboundResult{
 			Success: false,
@@ -254,6 +255,7 @@ func (s *OutboundService) TestOutbound(outboundJSON string, testURL string, allO
 		Success:    true,
 		Delay:      delay,
 		StatusCode: statusCode,
+		ExitIP:     exitIP,
 	}, nil
 }
 
@@ -337,14 +339,14 @@ func (s *OutboundService) createTestConfig(outboundTag string, allOutbounds []an
 // testConnection tests the connection through the proxy and measures delay.
 // It performs a warmup request first to establish the SOCKS connection and populate DNS caches,
 // then measures the second request for a more accurate latency reading.
-func (s *OutboundService) testConnection(proxyPort int, testURL string) (int64, int, error) {
+func (s *OutboundService) testConnection(proxyPort int, testURL string) (int64, int, string, error) {
 	// Create SOCKS5 proxy URL
 	proxyURL := fmt.Sprintf("socks5://127.0.0.1:%d", proxyPort)
 
 	// Parse proxy URL
 	proxyURLParsed, err := url.Parse(proxyURL)
 	if err != nil {
-		return 0, 0, common.NewErrorf("Invalid proxy URL: %v", err)
+		return 0, 0, "", common.NewErrorf("Invalid proxy URL: %v", err)
 	}
 
 	// Create HTTP client with proxy and keep-alive for connection reuse
@@ -366,7 +368,7 @@ func (s *OutboundService) testConnection(proxyPort int, testURL string) (int64, 
 	// This mirrors real-world usage where connections are reused.
 	warmupResp, err := client.Get(testURL)
 	if err != nil {
-		return 0, 0, common.NewErrorf("Request failed: %v", err)
+		return 0, 0, "", common.NewErrorf("Request failed: %v", err)
 	}
 	io.Copy(io.Discard, warmupResp.Body)
 	warmupResp.Body.Close()
@@ -377,12 +379,27 @@ func (s *OutboundService) testConnection(proxyPort int, testURL string) (int64, 
 	delay := time.Since(startTime).Milliseconds()
 
 	if err != nil {
-		return 0, 0, common.NewErrorf("Request failed: %v", err)
+		return 0, 0, "", common.NewErrorf("Request failed: %v", err)
 	}
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 
-	return delay, resp.StatusCode, nil
+	// Best-effort exit IP via a fixed echo service (never user-controlled,
+	// so the test cannot be turned into an SSRF probe).
+	exitIP := ""
+	if ipResp, ipErr := client.Get("https://api.ipify.org?format=json"); ipErr == nil {
+		var ipBody struct {
+			IP string `json:"ip"`
+		}
+		if json.NewDecoder(io.LimitReader(ipResp.Body, 1024)).Decode(&ipBody) == nil {
+			if net.ParseIP(ipBody.IP) != nil {
+				exitIP = ipBody.IP
+			}
+		}
+		ipResp.Body.Close()
+	}
+
+	return delay, resp.StatusCode, exitIP, nil
 }
 
 // waitForPort polls until the given TCP port is accepting connections or the timeout expires.

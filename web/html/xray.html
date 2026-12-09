@@ -834,7 +834,8 @@
             outModal.close();
           },
           isEdit: false,
-          tags: this.templateSettings.outbounds.map(obj => obj.tag)
+          tags: this.templateSettings.outbounds.map(obj => obj.tag),
+          allOutbounds: this.templateSettings.outbounds
         });
       },
       editOutbound(index) {
@@ -848,7 +849,8 @@
             outModal.close();
           },
           isEdit: true,
-          tags: this.outboundData.filter((o) => o.key != index).map(obj => obj.tag)
+          tags: this.outboundData.filter((o) => o.key != index).map(obj => obj.tag),
+          allOutbounds: this.templateSettings.outbounds
         });
       },
       deleteOutbound(index) {
@@ -908,7 +910,7 @@
 
             if (result.success) {
               Vue.prototype.$message.success(
-                `{{ i18n "pages.xray.outbound.testSuccess" }}: ${result.delay}ms (${result.statusCode})`
+                `{{ i18n "pages.xray.outbound.testSuccess" }}: ${result.delay}ms (${result.statusCode})` + (result.exitIp ? ` 出口IP ${result.exitIp}` : '')
               );
             } else {
               Vue.prototype.$message.error(

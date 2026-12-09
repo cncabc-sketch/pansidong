@@ -4,6 +4,15 @@
     :ok-button-props="{ props: { disabled: !outModal.isValid } }" :style="{ overflow: 'hidden' }"
     :ok-text="outModal.okText" cancel-text='{{ i18n "close" }}' :class="themeSwitcher.currentTheme">
     {{template "form/outbound" .}}
+    <div v-if="outModal.testResult" :style="{ marginTop: '12px', color: outModal.testResult.success ? '#52c41a' : '#ff4d4f' }">
+        [[ outModal.testResult.text ]]
+    </div>
+    <template slot="footer">
+        <a-button :loading="outModal.testing" @click="outModal.testProxy">测试代理</a-button>
+        <a-button @click="outModal.visible = false">{{ i18n "close" }}</a-button>
+        <a-button type="primary" :loading="outModal.confirmLoading" :disabled="!outModal.isValid"
+            @click="outModal.ok">[[ outModal.okText ]]</a-button>
+    </template>
 </a-modal>
 <script>
     const outModal = {
@@ -21,6 +30,44 @@
         isValid: true,
         activeKey: '1',
         tags: [],
+        allOutbounds: [],
+        testing: false,
+        testResult: null,
+        async testProxy() {
+            const outbound = JSON.parse(JSON.stringify(outModal.outbound.toJson()));
+            if (!outbound.tag) outbound.tag = 'test-proxy';
+            if (outbound.protocol === 'blackhole' || outbound.tag === 'blocked') {
+                outModal.testResult = { success: false, text: '测试失败：blackhole/blocked 节点不能测' };
+                return;
+            }
+            const server = outbound.settings?.servers?.[0];
+            if (server && (!server.address || !server.port)) {
+                outModal.testResult = { success: false, text: '测试失败：先填地址和端口' };
+                return;
+            }
+            outModal.testing = true;
+            outModal.testResult = null;
+            try {
+                const all = (outModal.allOutbounds || []).filter(o => o.tag !== outbound.tag);
+                all.push(outbound);
+                const msg = await HttpUtil.post('/panel/xray/testOutbound', {
+                    outbound: JSON.stringify(outbound),
+                    allOutbounds: JSON.stringify(all),
+                    useLatestManaged: 'false',
+                });
+                if (msg.success && msg.obj) {
+                    const r = msg.obj;
+                    outModal.testResult = r.success
+                        ? { success: true, text: '代理通：延迟 ' + r.delay + 'ms' + (r.exitIp ? '，出口IP ' + r.exitIp : '') }
+                        : { success: false, text: '代理不通：' + (r.error || '未知错误') };
+                } else {
+                    outModal.testResult = { success: false, text: '测试失败：' + (msg.msg || '未知错误') };
+                }
+            } catch (e) {
+                outModal.testResult = { success: false, text: '测试失败：' + e.message };
+            }
+            outModal.testing = false;
+        },
         ok() {
             ObjectUtil.execute(outModal.confirm, outModal.outbound.toJson());
         },
@@ -30,7 +77,8 @@
             outbound,
             confirm = (outbound) => {},
             isEdit = false,
-            tags = []
+            tags = [],
+            allOutbounds = []
         }) {
             this.title = title;
             this.okText = okText;
@@ -38,6 +86,9 @@
             this.jsonMode = false;
             this.link = '';
             this.activeKey = '1';
+            this.allOutbounds = allOutbounds;
+            this.testing = false;
+            this.testResult = null;
             this.visible = true;
             this.outbound = isEdit ? Outbound.fromJson(outbound) : new Outbound();
             this.isEdit = isEdit;
