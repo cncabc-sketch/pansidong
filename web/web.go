@@ -428,6 +428,7 @@ func (s *Server) Start() (err error) {
 		s.httpServer.Serve(listener)
 	}()
 
+	service.StartHy2Service()
 	s.startTask()
 
 	return nil
@@ -437,6 +438,7 @@ func (s *Server) Start() (err error) {
 func (s *Server) Stop() error {
 	s.cancel()
 	s.xrayService.StopXray()
+	service.StopHy2Service()
 	if s.cron != nil {
 		s.cron.Stop()
 	}

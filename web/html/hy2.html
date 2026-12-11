@@ -1,0 +1,120 @@
+{{ template "page/head_start" .}}
+{{ template "page/head_end" .}}
+
+{{ template "page/body_start" .}}
+<a-layout id="app" v-cloak :class="themeSwitcher.currentTheme">
+  <a-sidebar></a-sidebar>
+  <a-layout id="content-layout">
+    <a-layout-content>
+      <a-spin :spinning="spinning" :delay="300" size="large">
+        <a-row :gutter="[16,16]">
+          <a-col :span="24">
+            <a-card hoverable title="HY2 高速入站（Hysteria2）">
+              <a-alert type="info" show-icon style="margin-bottom:16px"
+                message="HY2 走 UDP，国内到海外这段比 Reality 的 TCP 更快；出口与普通节点相同，走 VPNGate 住宅隧道。Clash 订阅会自动带上这个节点，记得在云安全组放行下面的 UDP 端口。">
+              </a-alert>
+              <a-form :label-col="{span:6}" :wrapper-col="{span:14}">
+                <a-form-item label="运行状态">
+                  <a-tag v-if="status.running" color="green">运行中（PID [[ status.pid ]]）</a-tag>
+                  <a-tag v-else color="red">未运行</a-tag>
+                  <span v-if="status.lastError" style="color:#f5222d;margin-left:8px">[[ status.lastError ]]</span>
+                </a-form-item>
+                <a-form-item label="启用 HY2">
+                  <a-switch v-model="config.enabled"></a-switch>
+                </a-form-item>
+                <a-form-item label="节点名称">
+                  <a-input v-model="config.name" placeholder="PSD-HY2-8444"></a-input>
+                </a-form-item>
+                <a-form-item label="UDP 端口">
+                  <a-input-number v-model="config.port" :min="1" :max="65535" style="width:200px"></a-input-number>
+                  <span style="margin-left:8px;color:#888">安全组放行 UDP [[ config.port ]]</span>
+                </a-form-item>
+                <a-form-item label="密码 / Auth">
+                  <a-input-password v-model="config.password" placeholder="客户端连接密码"></a-input-password>
+                </a-form-item>
+                <a-form-item label="Salamander 混淆密码">
+                  <a-input-password v-model="config.obfsPassword" placeholder="留空 = 不启用混淆"></a-input-password>
+                </a-form-item>
+                <a-form-item label="SNI">
+                  <a-input v-model="config.sni" placeholder="www.yahoo.com"></a-input>
+                </a-form-item>
+                <a-form-item label="证书">
+                  <span>自签证书（客户端需开启跳过证书验证）</span>
+                  <a-button size="small" style="margin-left:8px" @click="regenCert">重新生成证书</a-button>
+                </a-form-item>
+                <a-form-item :wrapper-col="{span:14,offset:6}">
+                  <a-space>
+                    <a-button type="primary" @click="save">保存并重启生效</a-button>
+                    <a-button @click="restart">重启 HY2</a-button>
+                    <a-button @click="load">刷新状态</a-button>
+                  </a-space>
+                </a-form-item>
+              </a-form>
+            </a-card>
+          </a-col>
+        </a-row>
+      </a-spin>
+    </a-layout-content>
+  </a-layout>
+</a-layout>
+{{template "page/body_scripts" .}}
+{{template "component/aSidebar" .}}
+{{template "component/aThemeSwitch" .}}
+<script>
+  const app = new Vue({
+    delimiters: ['[[', ']]'],
+    mixins: [MediaQueryMixin],
+    el: '#app',
+    data: {
+      themeSwitcher,
+      spinning: false,
+      status: { running: false, pid: 0, lastError: '' },
+      config: { name: '', port: 8444, password: '', sni: '', obfsPassword: '', enabled: true },
+    },
+    methods: {
+      applyStatus(obj) {
+        if (!obj) return;
+        this.status = obj;
+        const c = obj.config || {};
+        this.config = {
+          name: c.name || '',
+          port: c.port || 8444,
+          password: c.password || '',
+          sni: c.sni || '',
+          obfsPassword: c.obfsPassword || '',
+          enabled: c.enabled !== false,
+        };
+      },
+      async load() {
+        this.spinning = true;
+        try {
+          const msg = await HttpUtil.get('/panel/api/hy2');
+          if (msg.success) this.applyStatus(msg.obj);
+        } finally { this.spinning = false; }
+      },
+      async save() {
+        this.spinning = true;
+        try {
+          const msg = await HttpUtil.post('/panel/api/hy2/update', this.config);
+          if (msg.success) { this.applyStatus(msg.obj); this.$message.success('HY2 配置已保存并重启生效'); }
+        } finally { this.spinning = false; }
+      },
+      async restart() {
+        this.spinning = true;
+        try {
+          const msg = await HttpUtil.post('/panel/api/hy2/restart');
+          if (msg.success) { this.applyStatus(msg.obj); this.$message.success('HY2 已重启'); }
+        } finally { this.spinning = false; }
+      },
+      async regenCert() {
+        this.spinning = true;
+        try {
+          const msg = await HttpUtil.post('/panel/api/hy2/regenCert');
+          if (msg.success) { this.applyStatus(msg.obj); this.$message.success('自签证书已重新生成'); }
+        } finally { this.spinning = false; }
+      },
+    },
+    async mounted() { await this.load(); },
+  });
+</script>
+{{ template "page/body_end" .}}

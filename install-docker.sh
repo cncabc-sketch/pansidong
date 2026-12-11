@@ -105,6 +105,11 @@ prepare_tun() {
 
 prepare_source() {
     mkdir -p "${INSTALL_ROOT}" "${DATA_DIR}" "${CERT_DIR}"
+    if [[ "${X_MILI_SKIP_SOURCE_UPDATE:-0}" == "1" && -f "${SRC_DIR}/Dockerfile" ]]; then
+        log "使用本地源码目录 ${SRC_DIR}（跳过 GitHub 拉取）"
+        chmod +x "${SRC_DIR}/DockerInit.sh" "${SRC_DIR}/DockerEntrypoint.sh" 2>/dev/null || true
+        return
+    fi
     if [[ -d "${SRC_DIR}/.git" ]]; then
         git -C "${SRC_DIR}" fetch --depth=1 origin main
         git -C "${SRC_DIR}" reset --hard origin/main
@@ -256,106 +261,52 @@ get_server_ip() {
     [[ -n "${ip}" ]] && echo "${ip}" || echo "服务器IP"
 }
 
-# 独立 HY2 高速服务：面板内置 hysteria 入站与 Clash/mihomo 不互通，改走
-# 官方 hysteria 二进制旁挂。出站写死本地 socks 11080（面板 Mixed 入站），
-# 流量进 VPNGate 隧道，与普通节点共用出口；面板里挑哪个节点，它跟着走。
-# 参数文件写进证书目录（${CERT_DIR}/hy2.json，容器里挂为 /root/cert），
-# 面板 Clash 订阅导出读到它就自动带上 HY2 节点。
-# 本函数任何一步失败只警告不中断：HY2 是加速项，装不上不影响面板使用。
+# HY2 高速入站：官方 hysteria 二进制已打进盘丝洞容器，由面板
+# 「HY2 高速入站」页管理（端口/密码/混淆/证书/启停），出口走本地
+# socks 11080 进 VPNGate 隧道，与普通节点共用出口。xray 内置
+# hysteria 入站与 Clash/mihomo 不互通，所以用官方二进制托管。
+# 本函数只做三件事：迁移旧旁挂服务配置、停掉旧 systemd 服务防
+# UDP 端口冲突、给面板播种 hy2.json。失败只警告不中断。
 install_hy2() {
     hy2_installed=0
-    if ! command -v systemctl >/dev/null 2>&1; then
-        warn "无 systemd，跳过 HY2 高速服务安装（不影响面板使用）"
-        return 0
-    fi
-    if ! command -v openssl >/dev/null 2>&1; then
-        warn "缺少 openssl，跳过 HY2 高速服务安装（不影响面板使用）"
-        return 0
-    fi
-    local asset
-    case "$(uname -m)" in
-        x86_64 | amd64) asset="hysteria-linux-amd64" ;;
-        aarch64 | arm64) asset="hysteria-linux-arm64" ;;
-        armv7l | armv7*) asset="hysteria-linux-armv7" ;;
-        *) warn "架构 $(uname -m) 暂无 HY2 官方二进制，跳过 HY2 安装"; return 0 ;;
-    esac
-    mkdir -p "${HY2_DIR}" "${CERT_DIR}"
-    # 密码复用顺序：参数文件 → 已有服务配置 → 新随机。重装/更新不换密码，
-    # 已导入订阅的客户端不会集体失效。
+    mkdir -p "${CERT_DIR}"
+    # 密码/端口复用顺序：面板参数文件 → 旧旁挂服务配置 → 新随机。
+    # 重装/更新不换密码，已导入订阅的客户端不会集体失效。
     hy2_password=""
+    local hy2_old_port=""
     if [[ -f "${CERT_DIR}/hy2.json" ]]; then
         hy2_password=$(sed -n 's/.*"password"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${CERT_DIR}/hy2.json" | head -1)
+        hy2_old_port=$(sed -n 's/.*"port"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "${CERT_DIR}/hy2.json" | head -1)
     fi
     if [[ -z "${hy2_password}" && -f "${HY2_DIR}/config.yaml" ]]; then
-        hy2_password=$(awk '/^[[:space:]]*password:/ {print $2; exit}' "${HY2_DIR}/config.yaml")
+        hy2_password=$(sed -n 's/^[[:space:]]*password:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "${HY2_DIR}/config.yaml" | head -1)
     fi
-    [[ -n "${hy2_password}" ]] || hy2_password=$(gen_random_string 16)
-    if [[ ! -x "${HY2_DIR}/hysteria" ]]; then
-        if ! curl -fsSL "https://github.com/apernet/hysteria/releases/latest/download/${asset}" -o "${HY2_DIR}/hysteria"; then
-            warn "HY2 二进制下载失败，跳过 HY2 安装（不影响面板使用）"
+    [[ -n "${hy2_password}" ]] || hy2_password=$(gen_random_string 24)
+    [[ -n "${hy2_old_port}" ]] && HY2_PORT="${hy2_old_port}"
+    # 旧版旁挂 systemd 服务与容器内 HY2 抢同一 UDP 端口，迁移后停用。
+    if command -v systemctl >/dev/null 2>&1 && systemctl cat hysteria-psd >/dev/null 2>&1; then
+        systemctl stop hysteria-psd >/dev/null 2>&1 || true
+        systemctl disable hysteria-psd >/dev/null 2>&1 || true
+        log "旧 HY2 旁挂服务已停用，配置已迁移到面板 HY2 管理页（密码/端口不变）"
+    fi
+    if [[ ! -f "${CERT_DIR}/hy2.json" ]]; then
+        cat > "${CERT_DIR}/hy2.json" <<EOF
+{"name":"PSD-HY2-${HY2_PORT}","port":${HY2_PORT},"password":"${hy2_password}","sni":"${HY2_SNI}","enabled":true}
+EOF
+        chmod 600 "${CERT_DIR}/hy2.json"
+    fi
+    # 容器重启后面板会自动拉起 HY2；等它监听 UDP 端口确认。
+    docker restart "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+    local i
+    for i in $(seq 1 15); do
+        if ss -uln 2>/dev/null | grep -q ":${HY2_PORT} "; then
+            hy2_installed=1
+            log "HY2 高速入站已启动（面板管理，UDP ${HY2_PORT}，出口走 VPNGate 隧道）"
             return 0
         fi
-        chmod +x "${HY2_DIR}/hysteria"
-    fi
-    if [[ ! -f "${CERT_DIR}/hy2.crt" || ! -f "${CERT_DIR}/hy2.key" ]]; then
-        if ! openssl req -x509 -newkey rsa:2048 -nodes \
-            -keyout "${CERT_DIR}/hy2.key" -out "${CERT_DIR}/hy2.crt" -days 3650 \
-            -subj "/CN=${HY2_SNI}" -addext "subjectAltName=DNS:${HY2_SNI}" >/dev/null 2>&1; then
-            warn "HY2 自签证书生成失败，跳过 HY2 安装（不影响面板使用）"
-            return 0
-        fi
-        chmod 600 "${CERT_DIR}/hy2.key"
-    fi
-    cat > "${HY2_DIR}/config.yaml" <<EOF
-listen: :${HY2_PORT}
-tls:
-  cert: ${CERT_DIR}/hy2.crt
-  key: ${CERT_DIR}/hy2.key
-auth:
-  type: password
-  password: ${hy2_password}
-masquerade:
-  type: proxy
-  proxy:
-    url: https://www.yahoo.com
-    rewriteHost: true
-outbounds:
-  - name: tunnel
-    type: socks5
-    socks5:
-      addr: 127.0.0.1:11080
-acl:
-  inline:
-    - tunnel(all)
-EOF
-    chmod 600 "${HY2_DIR}/config.yaml"
-    cat > "${CERT_DIR}/hy2.json" <<EOF
-{"name":"PSD-HY2-${HY2_PORT}","port":${HY2_PORT},"password":"${hy2_password}","sni":"${HY2_SNI}"}
-EOF
-    chmod 600 "${CERT_DIR}/hy2.json"
-    cat > /etc/systemd/system/hysteria-psd.service <<EOF
-[Unit]
-Description=Hysteria2 server for Pansidong (feeds vpngate tunnel via local socks)
-After=network.target docker.service
-
-[Service]
-ExecStart=${HY2_DIR}/hysteria server -c ${HY2_DIR}/config.yaml
-Restart=always
-RestartSec=3
-LimitNOFILE=1048576
-
-[Install]
-WantedBy=multi-user.target
-EOF
-    systemctl daemon-reload >/dev/null 2>&1 || true
-    systemctl enable hysteria-psd >/dev/null 2>&1 || true
-    systemctl restart hysteria-psd >/dev/null 2>&1 || true
-    if systemctl is-active --quiet hysteria-psd; then
-        hy2_installed=1
-        log "HY2 高速服务已启动（UDP ${HY2_PORT}，出口走 VPNGate 隧道）"
-    else
-        warn "HY2 服务未启动，跑 systemctl status hysteria-psd 看日志（不影响面板使用）"
-    fi
+        sleep 1
+    done
+    warn "HY2 未在 UDP ${HY2_PORT} 监听：进面板「HY2 高速入站」页看状态（不影响普通节点使用）"
     return 0
 }
 
@@ -409,14 +360,10 @@ run_check() {
         hy2_p=$(sed -n 's/.*"port"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' /root/cert/hy2.json | head -1)
         [[ -n "${hy2_p}" ]] && hy2_port="${hy2_p}"
     fi
-    if systemctl cat hysteria-psd >/dev/null 2>&1; then
-        if systemctl is-active --quiet hysteria-psd; then
-            ok "HY2 高速服务在运行（hysteria-psd，UDP ${hy2_port}，出口同 VPNGate 隧道）"
-        else
-            hint "HY2 高速服务未运行：systemctl start hysteria-psd（不影响普通节点使用）"
-        fi
+    if docker exec "${CONTAINER}" pgrep -x hysteria >/dev/null 2>&1; then
+        ok "HY2 高速入站在运行（面板管理，UDP ${hy2_port}，出口同 VPNGate 隧道）"
     else
-        hint "未安装 HY2 高速服务：重跑一键安装脚本可补装（不影响普通节点使用）"
+        hint "HY2 未运行：进面板「HY2 高速入站」页看状态并重启（不影响普通节点使用）"
     fi
     local ovpn_running=0
     if docker exec "${CONTAINER}" pgrep -x openvpn >/dev/null 2>&1; then
@@ -655,7 +602,7 @@ compose up -d --build
 is_zh && step 6 6 "写入主机 ml 菜单并初始化面板" || step 6 6 "Writing host ml menu and initializing panel"
 write_host_menu
 init_panel_settings
-is_zh && log "安装 HY2 高速服务（独立 Hysteria2，出口走 VPNGate 隧道）" || log "Installing HY2 fast inbound (standalone Hysteria2)"
+is_zh && log "配置 HY2 高速入站（面板管理，出口走 VPNGate 隧道）" || log "Configuring HY2 fast inbound (panel-managed Hysteria2)"
 install_hy2
 print_guide
 

@@ -44,6 +44,19 @@ RUN apk add --no-cache --update \
   openssl
 
 COPY --from=builder /app/build/ /app/
+# Official Hysteria2 binary, managed by the panel HY2 page (xray's
+# built-in hysteria inbound does not interoperate with Clash/mihomo).
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+      amd64) asset="hysteria-linux-amd64" ;; \
+      arm64) asset="hysteria-linux-arm64" ;; \
+      arm) asset="hysteria-linux-armv7" ;; \
+      *) asset="" ;; \
+    esac; \
+    if [ -n "$asset" ]; then \
+      curl -fsSL "https://github.com/apernet/hysteria/releases/latest/download/$asset" -o /app/hysteria \
+      && chmod +x /app/hysteria; \
+    fi
 COPY --from=builder /app/DockerEntrypoint.sh /app/
 COPY --from=builder /app/x-ui.sh /usr/bin/x-ui
 COPY --from=builder /app/x-ui.sh /usr/bin/ml
@@ -59,6 +72,7 @@ RUN rm -f /etc/fail2ban/jail.d/alpine-ssh.conf \
 RUN chmod +x \
   /app/DockerEntrypoint.sh \
   /app/x-ui \
+  /app/hysteria 2>/dev/null; chmod +x \
   /usr/bin/x-ui \
   /usr/bin/ml
 

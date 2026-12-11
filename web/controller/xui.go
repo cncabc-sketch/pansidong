@@ -28,6 +28,7 @@ func (a *XUIController) initRouter(g *gin.RouterGroup) {
 	g.GET("/inbounds", a.inbounds)
 	g.GET("/settings", a.settings)
 	g.GET("/xray", a.xraySettings)
+	g.GET("/hy2", a.hy2)
 
 	a.settingController = NewSettingController(g)
 	a.xraySettingController = NewXraySettingController(g)
@@ -46,6 +47,11 @@ func (a *XUIController) inbounds(c *gin.Context) {
 // settings renders the settings management page.
 func (a *XUIController) settings(c *gin.Context) {
 	html(c, "settings.html", "pages.settings.title", nil)
+}
+
+// hy2 renders the panel-managed Hysteria2 inbound page.
+func (a *XUIController) hy2(c *gin.Context) {
+	html(c, "hy2.html", "HY2 高速入站", nil)
 }
 
 // xraySettings renders the Xray settings page.

@@ -122,17 +122,19 @@ func (s *SubClashService) GetClash(subId string, host string) (string, string, e
 	return string(finalYAML), header, nil
 }
 
-// hy2Params mirrors the JSON file the Docker installer drops into the
-// cert folder for the standalone Hysteria2 service (hysteria-psd).
+// hy2Params mirrors the JSON file the panel HY2 manager persists in
+// the cert folder (seeded by the Docker installer on first install).
 type hy2Params struct {
-	Name     string `json:"name"`
-	Port     int    `json:"port"`
-	Password string `json:"password"`
-	SNI      string `json:"sni"`
+	Name         string `json:"name"`
+	Port         int    `json:"port"`
+	Password     string `json:"password"`
+	SNI          string `json:"sni"`
+	ObfsPassword string `json:"obfsPassword"`
+	Enabled      *bool  `json:"enabled"`
 }
 
-// buildStandaloneHy2Proxy returns a Clash entry for the standalone
-// Hysteria2 service installed next to the panel by install-docker.sh.
+// buildStandaloneHy2Proxy returns a Clash entry for the panel-managed
+// Hysteria2 service running inside the container next to Xray.
 // That service feeds the same VPNGate tunnel as every other inbound, so
 // its exit follows the node picked in the panel. It uses a self-signed
 // cert, hence skip-cert-verify. When the params file is missing or
@@ -150,6 +152,9 @@ func (s *SubClashService) buildStandaloneHy2Proxy(host string) map[string]any {
 	if err := json.Unmarshal(data, &p); err != nil || p.Port <= 0 || p.Port > 65535 || p.Password == "" {
 		return nil
 	}
+	if p.Enabled != nil && !*p.Enabled {
+		return nil
+	}
 	name := p.Name
 	if name == "" {
 		name = "PSD-HY2"
@@ -165,6 +170,10 @@ func (s *SubClashService) buildStandaloneHy2Proxy(host string) map[string]any {
 	}
 	if p.SNI != "" {
 		proxy["sni"] = p.SNI
+	}
+	if p.ObfsPassword != "" {
+		proxy["obfs"] = "salamander"
+		proxy["obfs-password"] = p.ObfsPassword
 	}
 	return proxy
 }
