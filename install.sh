@@ -80,8 +80,12 @@ clean_old_runtime() {
 }
 
 gen_random_string() {
-    local length="$1"
-    tr -dc 'a-zA-Z0-9' </dev/urandom | head -c "$length"
+    # 有限读取再过滤：tr </dev/urandom | head 在 pipefail 下会被 SIGPIPE 杀掉（exit 141 静默退出）
+    local length="$1" s=""
+    while ((${#s} < length)); do
+        s+=$(head -c 64 /dev/urandom | tr -dc 'a-zA-Z0-9')
+    done
+    printf '%s' "${s:0:length}"
 }
 
 get_server_ip() {
